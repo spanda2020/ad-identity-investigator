@@ -1,0 +1,10 @@
+[package]
+name = "ad-identity-investigator"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+axum = "0.8"
+duckdb = { version = "1", features = ["bundled"] }
+strands = { version = "=0.1.0", default-features = false, features = ["openai"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
