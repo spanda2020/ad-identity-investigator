@@ -2,7 +2,7 @@
 
 A Rust RAG application with a CLI and web UI for investigating changes in streaming ad reach and frequency. The demo uses a fictional streaming service, original documentation, and synthetic advertising data.
 
-**Status:** Project plan. The Rust starter exists. The RAG pipeline, web UI, corpus, and evaluation suite are planned.
+**Status:** The Rust CLI and synthetic corpus are in place. Live model verification and the web UI are pending.
 
 ## The investigation
 
@@ -15,7 +15,7 @@ The demo starts with two graph versions and the same impression log. When a hous
 - Build one Rust app with three entry points. `index` builds a DuckDB snapshot, `ask` answers in the terminal, and `serve` starts the web app.
 - Share retrieval, answer generation, and citation validation between `ask` and `serve`. Both must return source links and abstain when the retrieved evidence is insufficient.
 - Let users enter a question in the browser, read a cited answer, and expand the retrieved passages to inspect the evidence. Show a prefilled C-104 question for the demo. Add the graph-version reach and frequency comparison when graph-backed queries are ready.
-- Use hosted OpenAI for the first implementation. Keep API credentials on the Rust side.
+- Support hosted OpenAI and local Ollama. Keep hosted API credentials on the Rust side.
 - Develop with Cargo on macOS. Package the verified app in a Linux container for AWS deployment.
 
 ## Architecture
@@ -67,9 +67,51 @@ flowchart LR
 | DuckDB | Store passages, source metadata, and embeddings. Start with exact cosine similarity. |
 | Strands Rust SDK | Send the question and retrieved evidence to an OpenAI chat model and return an answer with passage IDs. |
 
-The initial model backend is hosted OpenAI. Running that version will require an OpenAI API key with API access. Bedrock and a local Ollama endpoint are future backend experiments. Changing the chat model can reuse the index. Changing the embedding model requires rebuilding it.
+The initial model backend is hosted OpenAI. Running that version will require an OpenAI API key with API access. Ollama is available as a local backend. Bedrock is a future backend experiment. Changing the chat model can reuse the index. Changing the embedding model requires rebuilding it.
 
-## Planned commands
+## Run the RAG CLI
+
+Set `OPENAI_API_KEY` in your shell, then run from the repo root:
+
+```sh
+cargo run -- index ./data/synthetic/corpus
+cargo run -- ask --explain "Why did Device B move to H2?"
+cargo run -- ask "Why did Device B move to H2?"
+```
+
+The first command rebuilds the tables in `target/rag.duckdb` in one DuckDB transaction using 256-dimensional OpenAI embeddings. Close any DBeaver connection to this file before rebuilding if DuckDB reports a lock. The second shows the top five passages and their cosine scores. The third gives those passages to Strands and prints an answer with source references. Set `OPENAI_CHAT_MODEL` to override the default chat model. If your Mac linker rejects the macOS 27 SDK, set `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk` before running Cargo.
+
+This CLI uses heading-based chunking for the supplied Markdown fixtures. Long-section splitting and the browser UI are later milestones. The fixture test uses artificial vectors to check DuckDB ranking and removal of stale chunks without API calls.
+
+## Run locally with Ollama
+
+Start the Ollama app or run `ollama serve` in a separate terminal. Pull the local models once:
+
+```sh
+ollama pull embeddinggemma
+ollama pull qwen3:4b
+```
+
+From the repository root, select Ollama for both embeddings and answers:
+
+```sh
+export RAG_PROVIDER=ollama
+cargo run -- index ./data/synthetic/corpus
+cargo run -- ask --explain "Why did Device B move to H2?"
+cargo run -- ask "Why did Device B move to H2?"
+```
+
+Ollama uses the loopback service at port 11434 and needs no OpenAI API key. Embedded passages go into `target/rag-ollama.duckdb`. The Rust app uses Ollama's embeddings API and Strands uses its OpenAI-compatible chat API.
+
+Set `RAG_EMBED_MODEL` or `RAG_CHAT_MODEL` to override a default model. Embedding models must support a 256-dimension output. Changing the embedding model requires rerunning `index`. Changing the chat model can reuse the existing index. Set `RAG_EMBED_PROVIDER` or `RAG_CHAT_PROVIDER` to override just one side with `openai` or `ollama`.
+
+### Source layout
+
+- `src/ingestion/` reads and chunks Markdown.
+- `src/vector_store/` owns the DuckDB schema and cosine search.
+- `src/embedding.rs` and `src/answer.rs` handle vector generation and cited answers.
+
+## Command overview
 
 ```text
 ad-identity-investigator index ./data/synthetic/corpus
@@ -82,7 +124,7 @@ ad-identity-investigator serve
 - `ask` embeds the question once, retrieves up to five passages, and asks Strands for a grounded answer. Rust resolves citation IDs against the retrieved evidence. If the evidence is insufficient, the app says so.
 - `ask --explain` shows retrieved passages, scores, and citation sources so you can diagnose retrieval independently of answer generation.
 
-- `serve` starts the browser UI and opens the existing DuckDB snapshot read-only.
+- Planned: `serve` starts the browser UI and opens the existing DuckDB snapshot read-only.
 
 ## Build and learning roadmap
 
@@ -115,14 +157,16 @@ duckdb -bail target/synthetic-ads.duckdb < data/synthetic/tables/reach.sql
 duckdb -ui target/synthetic-ads.duckdb
 ```
 
+Run `cargo run -- reach` to execute the same comparison from Rust. This command reads the synthetic ads database directly and needs no model or API key.
+
 For C-104, both graph versions see 2,000 impressions. Household reach goes from 500 to 600 and average frequency from 4.00 to 3.33. The browser UI opens the loaded database so you can query `impressions` and `household_membership`.
 
-For RAG, index the four Markdown documents under `data/synthetic/corpus/` once the Rust `index` command exists. Use the questions in `data/synthetic/eval/questions.md` to check retrieval, grounding, and abstention. The exact C-104 counts come from SQL, which makes that question a test for the later graph-query tool.
+For RAG, index the four Markdown documents under `data/synthetic/corpus/` with the Rust `index` command. Use the questions in `data/synthetic/eval/questions.md` to check retrieval, grounding, and abstention. The exact C-104 counts come from SQL, which makes that question a test for the later graph-query tool.
 
 ## Start here
 
 Put the source Markdown in `data/synthetic/corpus/` and the labeled questions in `data/synthetic/eval/`.
 
-The starter corpus and six labeled questions are in place. Next, use them to build and verify the Rust indexing pipeline.
+The starter corpus and six labeled questions are in place. Run the indexing and retrieval commands above, then compare the top passages and cited answers against the labeled questions.
 
 For the interview, demonstrate the cited incident explanation, replay the same impressions across graph versions, and ask one question the evidence cannot answer. Use synthetic records and original docs throughout.
